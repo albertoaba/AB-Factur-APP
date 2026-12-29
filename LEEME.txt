@@ -1,0 +1,98 @@
+AB FACTUR APP — V1.0 · iPhone
+=============================
+Compatible con la base de datos de AB Factur V4.9.
+Esta entrega es una primera versión móvil, de CONSULTA, para probar la conexión
+real sin poner en riesgo facturas ni datos fiscales.
+
+Qué incluye
+------------
+- Aplicación web instalable (PWA), con icono AB, tema negro y amarillo.
+- Autorización oficial de Google, sin introducir contraseñas en AB Factur APP.
+- Selector de carpetas en Mi unidad, compartidas conmigo, o por enlace.
+- Lectura del AB_Factur.json existente y recordatorio de la carpeta elegida.
+- Consulta de documentos, borradores, contactos, tarifas y gastos.
+- Localización de PDF y justificantes originales dentro de la jerarquía V4.9.
+- Actualización manual y al volver a la app, más consulta cada 45 segundos
+  mientras esté abierta. Drive para escritorio conserva su sincronización.
+- No escribe, crea, modifica ni borra archivos. No genera facturas ni gastos.
+  Se ha elegido este límite hasta probar la coordinación de escrituras con
+  la versión de escritorio: Drive no sustituye un mecanismo de bloqueo de
+  numeración ni garantiza que no existan cambios locales pendientes de subir.
+
+ANTES DE INSTALAR: configuración única
+--------------------------------------
+1. Descomprime este ZIP en el Mac o Windows.
+2. Necesitas una dirección de alojamiento web HTTPS estable para la aplicación.
+   No vale un enlace de descarga de Google Drive ni un archivo file://.
+   Publica los archivos de la carpeta AB_Factur_APP (incluidos CSS, JS, iconos,
+   manifiesto y service worker) en ese alojamiento. Todos deben estar en la
+   misma carpeta web. No publiques AB_Factur.json ni las facturas.
+   En GitHub Pages, sube el CONTENIDO de AB_Factur_APP en la raíz del
+   repositorio AB-Factur-APP (index.html al mismo nivel que icons).
+3. Entra en https://console.cloud.google.com/ con tu cuenta Google.
+   Crea un proyecto dedicado, por ejemplo AB Factur APP. En APIs y servicios
+   habilita Google Drive API.
+4. En Google Auth Platform configura la pantalla de consentimiento y la
+   audiencia. Si es una cuenta personal, usa la audiencia externa en pruebas
+   y añade tu propia cuenta como usuario de prueba. Google puede mostrar
+   aviso de app sin verificar o pedir verificación según tipo de cuenta.
+   Para una cuenta gestionada por empresa, consulta antes sus políticas.
+5. En Acceso a datos, configura el alcance de solo lectura:
+     https://www.googleapis.com/auth/drive.readonly
+   Google describe este permiso como lectura de archivos de Drive (alcance
+   restringido). No limita técnicamente el token a una sola carpeta.
+   AB Factur APP limita su uso a navegar carpetas, localizar AB_Factur.json
+   y leer los archivos vinculados. NO acepta permisos de escritura ni envía
+   documentos a un servidor de AB Factur.
+6. Crea un cliente OAuth del tipo "Aplicación web". En Orígenes de JavaScript
+   autorizados añade el ORIGEN HTTPS donde se aloja la aplicación, por ejemplo
+   https://mi-dominio.es (sin /ruta ni barra final). No necesita secreto de
+   cliente ni URI de retorno para este flujo de token por ventana emergente.
+   El ID de cliente termina en .apps.googleusercontent.com.
+7. Edita config.js y pega SOLO el ID público del cliente en:
+     window.AB_FACTUR_CONFIG = { clientId: "TU_ID_DE_CLIENTE" };
+   No pegues el secreto de cliente, tokens ni contraseñas.
+   Sube el archivo config.js actualizado al mismo alojamiento.
+   Si se usa un servidor con CSP o COOP restrictivos, debe permitir Google
+   Identity Services y la API de Drive; no bloquear la ventana OAuth.
+
+Instalar en iPhone
+------------------
+1. Abre en Safari la URL HTTPS de la aplicación.
+2. Compartir > Añadir a pantalla de inicio > Abrir como app web > Añadir.
+   El icono AB Factur aparecerá en el iPhone.
+3. Abre el icono. Pulsa Conectar con Google Drive y autoriza la lectura.
+   Selecciona la misma carpeta que usa AB Factur de tu ordenador, la que
+   contiene directamente el archivo AB_Factur.json.
+   Si no aparece en el selector, pega el enlace de esa carpeta de Drive.
+4. Al abrir de nuevo la aplicación, recuerda la carpeta; Google puede pedir
+   renovar autorización cuando el token caduque. Si la autorización en la
+   app instalada falla, prueba primero en Safari. No se ha comprobado aún
+   la compatibilidad de OAuth en una instalación real de iPhone.
+5. Pulsa el icono de actualización (↻) para leer los cambios sincronizados.
+   El móvil solo ve cambios que Google Drive para escritorio ya haya subido.
+   Para abrir PDF, localiza el original y pulsa su enlace de Drive.
+
+Privacidad
+----------
+- No incluimos tu base de datos, tus contactos ni credenciales en el ZIP.
+- El token permanece únicamente en memoria y la autorización puede caducar.
+- Se guarda localmente solo la identificación de la carpeta.
+- El service worker almacena solo archivos estáticos de la aplicación.
+- Para desconectar y revocar el permiso: pestaña Drive > Cerrar conexión.
+- Si necesitas que otra cuenta lo utilice, esa cuenta debe tener permisos
+  sobre la carpeta y estar autorizada en la configuración de Google.
+
+Pruebas
+-------
+Ejecutadas con API de Drive simulada: autorización/caducidad, selección de
+carpeta, lectura JSON, refresco, cálculo de horas y tarifas del formato V4.9,
+búsqueda de PDF y gasto, duplicidades de nombres y peticiones solo GET.
+Pendiente: publicar en HTTPS, registrar las credenciales de tu cuenta y
+realizar una prueba real en Safari y en la aplicación instalada en iPhone.
+
+Documentación oficial
+---------------------
+Apple: https://support.apple.com/es-es/guide/iphone/iphea86e5236/ios
+Google OAuth web: https://developers.google.com/identity/oauth2/web/guides/use-token-model
+Permisos Drive: https://developers.google.com/workspace/drive/api/guides/api-specific-auth
