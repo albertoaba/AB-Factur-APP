@@ -1,2 +1,3 @@
-// ID de cliente OAuth 2.0 de aplicación web. No introducir secretos ni contraseñas.
-window.AB_FACTUR_CONFIG = { clientId: "" };
+window.AB_FACTUR_CONFIG = {
+  clientId: "741888424250-t75poqb4m7suoi3pgvllcu3i9ihros97.apps.googleusercontent.com"
+};
