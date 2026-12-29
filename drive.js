@@ -4,7 +4,7 @@ const FOLDER_MIME='application/vnd.google-apps.folder';
 const ROOT_DB='AB_Factur.json';
 const escapeDriveQuery=s=>String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'");
 class DriveReader{
- constructor(fetchImpl=globalThis.fetch){this.fetchImpl=fetchImpl;this.token='';this.expires=0}
+ constructor(fetchImpl=globalThis.fetch.bind(globalThis)){this.fetchImpl=fetchImpl;this.token='';this.expires=0}
  get connected(){return !!this.token&&Date.now()<this.expires}
  setToken(token,seconds){this.token=token;this.expires=Date.now()+Math.max(0,Number(seconds||3600)-30)*1000}
  clear(){this.token='';this.expires=0}
