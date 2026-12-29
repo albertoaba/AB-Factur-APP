@@ -1,57 +1,243 @@
 'use strict';
-const TYPES={factura:{label:'Factura',plural:'Facturas',prefix:'F',folder:'01 Facturas',article:'A LA FACTURA'},presupuesto:{label:'Presupuesto',plural:'Presupuestos',prefix:'P',folder:'02 Presupuestos',article:'AL PRESUPUESTO'},proforma:{label:'Factura proforma',plural:'Proformas',prefix:'PF',folder:'03 Proformas',article:'A LA FACTURA PROFORMA'},albaran:{label:'Albarán',plural:'Albaranes',prefix:'A',folder:'08 Albaranes',article:'AL ALBARÁN'},rectificativa:{label:'Factura rectificativa',plural:'Rectificativas',prefix:'R',folder:'07 Rectificativas',article:'A LA FACTURA RECTIFICATIVA'}};
-const legacyFolders={'01 Facturas': 'Facturas', '02 Presupuestos': 'Presupuestos', '03 Proformas': 'Proformas', '04 Borradores': 'Borradores', '05 Contactos': 'Contactos', '06Productos': 'Productos', '07 Rectificativas': 'Rectificativas', '08 Albaranes': 'Albaranes', '09 Gastos': 'Gastos'};
-const uid=()=>crypto.randomUUID();
-const eur=n=>(Number(n)||0).toLocaleString('es-ES',{style:'currency',currency:'EUR'}), dec=n=>(Number(n)||0).toLocaleString('es-ES',{maximumFractionDigits:2}), rnd=n=>Math.round((Number(n)+Number.EPSILON)*100)/100, val=n=>Number(n)||0, fmtDate=s=>{if(!s)return '—';let d=new Date(s+'T12:00:00');return isNaN(d)?s:d.toLocaleDateString('es-ES')};const safe=s=>String(s||'Sin nombre').replace(/[\\/:*?"<>|\x00-\x1f]/g,'-').slice(0,120).trim()||'Sin nombre';
-const WORK_MONTHS=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
-function validWorkDate(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;let d=new Date(s+'T12:00:00Z');return !isNaN(d)&&d.toISOString().slice(0,10)===s}
-const SPECIAL_PRODUCTS={journey:{name:'Jornada técnica',unit:'jornada',code:1},hours:{name:'Horas extras',unit:'hora',code:2},diets:{name:'Dietas',unit:'dieta',code:3}};
-function productKind(p){return p&&['hours','diets'].includes(p.systemKind)?p.systemKind:''}
-function productCode(p){return Number.isSafeInteger(Number(p?.productCode))&&Number(p.productCode)>0?Number(p.productCode):0}
-function contactTariffs(c){return Array.isArray(c?.conceptTariffs)?c.conceptTariffs:[]}
-function tariffFor(c,p){return contactTariffs(c).find(t=>t&&t.productId===p.id)||null}
-function effectiveProduct(p,c){let t=tariffFor(c,p);if(!t)return p;let result={...p};if(typeof t.name==='string'&&t.name.trim())result.name=t.name.trim();if(t.price!==undefined&&t.price!==''&&Number.isFinite(Number(t.price)))result.price=Number(t.price);if(productKind(p)==='hours'&&t.jornada!==undefined&&t.jornada!==''&&Number.isFinite(Number(t.jornada))&&Number(t.jornada)>=0&&Number(t.jornada)<=24)result.jornada=Number(t.jornada);return result}
-function certificationRows(d){return Array.isArray(d.certifications)?d.certifications:[]}
-function certificationAmount(d,c){let n=rnd(Math.abs(val(c.amount)));return d.certificationsReversed===true?n:-n}
-function certificationTotal(d){return rnd(certificationRows(d).reduce((sum,c)=>sum+certificationAmount(d,c),0))}
-function financial(d){
- let groups={},gross=0;for(let l of d.lines||[]){const amount=lineAmount(l);gross=rnd(gross+amount);let rate=val(l.iva);groups[rate]=rnd((groups[rate]||0)+amount)}
- let cert=certificationTotal(d),base=rnd(gross+cert);
- // A certification is a deduction before tax, matching the invoice example.
- // For mixed VAT rates distribute proportionally to the bases of the same sign.
- if(cert){let eligible=Object.entries(groups).filter(([rate,b])=>cert<0?b>0:b<0);let weight=eligible.reduce((n,[r,b])=>n+Math.abs(b),0);
- if(weight){let cumulative=0,allocated=0;eligible.forEach(([rate,b],i)=>{cumulative+=Math.abs(b);let next=i===eligible.length-1?cert:rnd(cert*cumulative/weight);groups[rate]=rnd(groups[rate]+next-allocated);allocated=next})}
- else{let rate=Object.keys(groups)[0]??'0';groups[rate]=rnd((groups[rate]||0)+cert)}}
- let taxes=Object.entries(groups).sort((a,b)=>+b[0]-+a[0]).map(([rate,b])=>({rate:+rate,base:b,tax:rnd(b*(+rate)/100)})),iva=rnd(taxes.reduce((s,x)=>s+x.tax,0)),irpf=rnd(base*val(d.irpf)/100),sup=d.suplidosActive?rnd((d.suplidos||[]).reduce((s,x)=>s+val(x.amount),0)):0;
- return{gross,cert,base,iva,irpf,sup,total:rnd(base+iva-irpf+sup),taxes}
-}
 
-function minTime(t){let a=String(t||'').match(/^(\d\d):(\d\d)$/);if(!a||+a[1]>23||+a[2]>59)return null;return +a[1]*60 + +a[2]}
-function worked(x){let a=minTime(x.in),b=minTime(x.out);if(a===null||b===null)return 0;return(b-a+1440)%1440}
-function autoHours(x,j){return Math.ceil(Math.max(0,worked(x)-val(j)*60)/60)}
-function billHours(x,j){return x.manual===''||x.manual==null?autoHours(x,j):Math.max(0,Math.floor(val(x.manual)))}
-function lineKind(l){if(['hours','diets'].includes(l.specialKind))return l.specialKind;return l.isHours||l.schedule?.length?'hours':''}
-function groupedHours(l){
- let groups=new Map();for(let [i,x] of (l.schedule||[]).entries()){
-  let key=validWorkDate(x.date)?x.date:'row:'+i;
-  if(!groups.has(key))groups.set(key,{date:x.date,indexes:[],minutes:0,manuals:[]});
-  let g=groups.get(key);g.indexes.push(i);g.minutes+=worked(x);
-  if(x.manual!==''&&x.manual!=null)g.manuals.push(String(x.manual));
+const DRIVE_SCOPE='https://www.googleapis.com/auth/drive.readonly';
+const FOLDER_MIME='application/vnd.google-apps.folder';
+const ROOT_DB='AB_Factur.json';
+
+const escapeDriveQuery=s=>String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+
+class DriveReader{
+
+ constructor(fetchImpl=globalThis.fetch.bind(globalThis)){
+  this.fetchImpl=fetchImpl;
+  this.token='';
+  this.expires=0;
  }
- return [...groups.values()].map(g=>{g.last=g.indexes[g.indexes.length-1];g.extra=Math.ceil(Math.max(0,g.minutes-val(l.jornada)*60)/60);g.manual=g.manuals.length===0?'':g.manuals.length===1?g.manuals[0]:String(g.manuals.reduce((s,n)=>s+Math.max(0,Math.floor(val(n))),0));g.bill=g.manual===''?g.extra:Math.max(0,Math.floor(val(g.manual)));return g})
+
+ get connected(){
+  return !!this.token&&Date.now()<this.expires;
+ }
+
+ setToken(token,seconds){
+  this.token=token;
+  this.expires=Date.now()+Math.max(0,Number(seconds||3600)-30)*1000;
+ }
+
+ clear(){
+  this.token='';
+  this.expires=0;
+ }
+
+ async request(path,params={},body=false){
+  if(!this.connected)throw Error('Conecta de nuevo con Google Drive.');
+
+  const url=new URL('https://www.googleapis.com/drive/v3/'+path);
+
+  for(const [k,v] of Object.entries(params))
+   url.searchParams.set(k,String(v));
+
+  const result=await this.fetchImpl(url,{
+   method:'GET',
+   headers:{Authorization:'Bearer '+this.token},
+   cache:'no-store',
+   credentials:'omit'
+  });
+
+  if(!result.ok){
+   if(result.status===401)this.clear();
+
+   if(result.status===403)
+    throw Error('Google no permite leer este archivo. Comprueba los permisos y que Drive API esté habilitada.');
+
+   if(result.status===404)
+    throw Error('La carpeta o el archivo ya no existe o no es accesible.');
+
+   throw Error('Google Drive: error '+result.status);
+  }
+
+  return body?result.text():result.json();
+ }
+
+ async metadata(id){
+  return this.request('files/'+encodeURIComponent(id),{
+   fields:'id,name,mimeType,trashed,modifiedTime,version,webViewLink',
+   supportsAllDrives:true
+  });
+ }
+
+ async list(q,extra={}){
+  let files=[],pageToken;
+
+  do{
+   const r=await this.request('files',{
+    q:"trashed = false and ("+q+")",
+    fields:'nextPageToken,files(id,name,mimeType,modifiedTime,version,webViewLink)',
+    pageSize:100,
+    orderBy:'name_natural',
+    supportsAllDrives:true,
+    includeItemsFromAllDrives:true,
+    ...extra,
+    ...(pageToken?{pageToken}:{})
+   });
+
+   files.push(...(r.files||[]));
+   pageToken=r.nextPageToken;
+
+  }while(pageToken);
+
+  return files;
+ }
+
+ children(id,foldersOnly=false){
+  return this.list(
+   "'"+escapeDriveQuery(id)+"' in parents"+
+   (foldersOnly?" and mimeType = '"+FOLDER_MIME+"'":'')
+  );
+ }
+
+ shared(){
+  return this.list(
+   "sharedWithMe and mimeType = '"+FOLDER_MIME+"'"
+  );
+ }
+
+ async find(parent,name,mime){
+  let files=await this.list(
+   "'"+escapeDriveQuery(parent)+"' in parents and name = '"+
+   escapeDriveQuery(name)+"'"+
+   (mime?" and mimeType = '"+mime+"'":'')
+  );
+
+  if(files.length>1)
+   throw Error('Hay varios archivos o carpetas con el nombre '+name+'. Resuelve la duplicidad en Drive antes de continuar.');
+
+  return files[0]||null;
+ }
+
+ async readJSON(folderId){
+  const f=await this.find(folderId,ROOT_DB);
+
+  if(!f||f.mimeType===FOLDER_MIME)
+   throw Error('No se encuentra '+ROOT_DB+' en la carpeta elegida.');
+
+  const text=await this.request(
+   'files/'+encodeURIComponent(f.id),
+   {alt:'media',supportsAllDrives:true},
+   true
+  );
+
+  let data;
+
+  try{
+   data=JSON.parse(text.replace(/^\uFEFF/,''));
+  }catch{
+   throw Error('El archivo JSON no se ha podido leer. Podría estar sincronizándose. Inténtalo de nuevo.');
+  }
+
+  const after=await this.metadata(f.id);
+
+  if(f.version&&after.version&&String(f.version)!==String(after.version))
+   throw Error('La base de datos cambió mientras se consultaba. Actualiza de nuevo.');
+
+  return {file:after,data};
+ }
+
+ async folderPath(rootId,parts){
+  let id=rootId;
+
+  for(const p of parts){
+   let next=await this.find(id,p,FOLDER_MIME);
+
+   if(!next)return null;
+
+   id=next.id;
+  }
+
+  return id;
+ }
+
+ async findPDF(rootId,d){
+
+  for(const parts of [documentOutputPath(d),oldDocumentPath(d)]){
+
+   let folder=await this.folderPath(rootId,parts.map(safe));
+
+   if(!folder)continue;
+
+   for(const name of new Set([
+    docFilename(d),
+    safe(d.number)+'.pdf'
+   ])){
+
+    let f=await this.find(folder,name);
+
+    if(f&&f.mimeType!==FOLDER_MIME)return f;
+   }
+
+   if(d.outputLayout!=='monthly'){
+
+    let files=(await this.children(folder))
+     .filter(f=>/\.pdf$/i.test(f.name));
+
+    if(files.length===1)return files[0];
+   }
+  }
+
+  return null;
+ }
+
+ async findExpense(rootId,x,a){
+
+  let year=x.date.slice(0,4);
+
+  let paths=x.storageLayout==='monthly-named'
+   ?[expenseOutputPath(x)]:[];
+
+  paths.push(
+   ['09 Gastos',year,datedMonth(x.date),x.id],
+   ['09 Gastos',year,x.id],
+   ['Gastos',year,datedMonth(x.date),x.id],
+   ['Gastos',year,x.id]
+  );
+
+  for(const parts of paths){
+
+   let folder=await this.folderPath(rootId,parts.map(safe));
+
+   if(!folder)continue;
+
+   let f=await this.find(folder,a.storageName||a.name);
+
+   if(f&&f.mimeType!==FOLDER_MIME)return f;
+  }
+
+  return null;
+ }
 }
 
-function dietPrice(l,x){return x.price===''||x.price==null?val(l.price):val(x.price)}
-function lineQuantity(l){if(lineKind(l)==='diets')return(l.dietDays||[]).reduce((s,x)=>s+val(x.qty),0);if(l.schedule?.length)return l.hoursGrouped===true?groupedHours(l).reduce((s,g)=>s+g.bill,0):l.schedule.reduce((s,x)=>s+billHours(x,l.jornada),0);return val(l.qty)}
-function lineAmount(l){let gross=lineKind(l)==='diets'?(l.dietDays||[]).reduce((s,x)=>s+val(x.qty)*dietPrice(l,x),0):lineQuantity(l)*val(l.price);return rnd(gross*(1-val(l.discount)/100))}
-function documentOutputPath(d){let path=[TYPES[d.type].folder,d.date.slice(0,4),d.date.slice(5,7)+' - '+['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'][+d.date.slice(5,7)-1]];return d.outputLayout==='monthly'?path:[...path,d.number]}
-function datedMonth(date){return date.slice(5,7)+' - '+['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'][+date.slice(5,7)-1]}
-function oldDocumentPath(d){let p=documentOutputPath(d);return [legacyFolders[p[0]]||p[0],...p.slice(1)]}
-function docFileStem(d){let number=safe(d.number||('BORRADOR-'+TYPES[d.type].prefix+'-'+d.id.slice(0,8))),name=String(d.customer?.name||db.contacts.find(c=>c.id===d.contactId)?.name||'').normalize('NFC').replace(/\./g,'').trim().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean).map(w=>w.charAt(0).toLocaleUpperCase('es-ES')+w.slice(1).toLocaleLowerCase('es-ES')).join('_');return (number+(name?'_'+name:'')).slice(0,160).replace(/_+$/,'')}
-function docFilename(d,withAnnex=true){return docFileStem(d)+(withAnnex?'':'_sin-anexos')+'_AB.pdf'}
-function expenseOutputPath(x){return ['09 Gastos',x.date.slice(0,4),datedMonth(x.date)]}
-function expenseTotals(x){let known=x.baseAmount!==undefined&&x.baseAmount!==null,base=rnd(val(known?x.baseAmount:x.amount)),enabled=known&&!!x.vatEnabled,rate=enabled?val(x.vatRate):0,vat=enabled?rnd(base*rate/100):0;return{base,enabled,rate,vat,total:rnd(base+vat),known}}
+function parseFolderId(input){
 
-let db=null; const customerName=d=>d.customer?.name||db?.contacts.find(c=>c.id===d.contactId)?.name||'Sin cliente';
-function validateDB(x){if(!x||x.version!==1||!x.settings||!['docs','contacts','products','expenses'].every(k=>Array.isArray(x[k])))throw Error('AB_Factur.json no tiene el formato esperado. No se ha modificado nada.');return x}
-if(typeof module!=='undefined')module.exports={financial,expenseTotals,validateDB,effectiveProduct,documentOutputPath,oldDocumentPath,docFilename,setDB:x=>db=x};
+ const s=String(input||'').trim();
+
+ if(/^[A-Za-z0-9_-]{10,}$/.test(s))return s;
+
+ try{
+
+  const u=new URL(s);
+
+  if(u.protocol!=='https:'||u.hostname!=='drive.google.com')
+   return null;
+
+  const p=u.pathname.match(/\/folders\/([A-Za-z0-9_-]+)/);
+
+  const id=p?.[1]||u.searchParams.get('id');
+
+  return id&&/^[A-Za-z0-9_-]{10,}$/.test(id)?id:null;
+
+ }catch{
+  return null;
+ }
+}
+
+if(typeof module!=='undefined')
+ module.exports={DriveReader,parseFolderId,escapeDriveQuery};
